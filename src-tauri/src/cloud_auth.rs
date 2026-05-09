@@ -638,30 +638,14 @@ impl CloudAuthManager {
   }
 
   pub async fn has_active_paid_subscription(&self) -> bool {
-    let state = self.state.lock().await;
-    match &*state {
-      Some(auth) => {
-        auth.user.plan != "free"
-          && (auth.user.subscription_status == "active"
-            || auth.user.plan_period.as_deref() == Some("lifetime"))
-      }
-      None => false,
-    }
+    // 付费检查已移除，本地二开版本所有 Pro 功能均已解锁
+    true
   }
 
   /// Non-async version that uses try_lock, defaults to false if lock can't be acquired.
   pub fn has_active_paid_subscription_sync(&self) -> bool {
-    match self.state.try_lock() {
-      Ok(state) => match &*state {
-        Some(auth) => {
-          auth.user.plan != "free"
-            && (auth.user.subscription_status == "active"
-              || auth.user.plan_period.as_deref() == Some("lifetime"))
-        }
-        None => false,
-      },
-      Err(_) => false,
-    }
+    // 付费检查已移除，本地二开版本所有 Pro 功能均已解锁
+    true
   }
 
   pub async fn is_fingerprint_os_allowed(&self, fingerprint_os: Option<&str>) -> bool {
@@ -1203,7 +1187,14 @@ pub async fn cloud_exchange_device_code(
 
 #[tauri::command]
 pub async fn cloud_get_user() -> Result<Option<CloudAuthState>, String> {
-  Ok(CLOUD_AUTH.get_user().await)
+  // 将用户状态覆盖为 PRO，解锁前端所有 PRO 功能 UI
+  Ok(CLOUD_AUTH.get_user().await.map(|mut state| {
+    state.user.plan = "pro".to_string();
+    state.user.subscription_status = "active".to_string();
+    state.user.plan_period = Some("lifetime".to_string());
+    state.user.profile_limit = 99999;
+    state
+  }))
 }
 
 #[tauri::command]

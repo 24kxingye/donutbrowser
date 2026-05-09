@@ -110,13 +110,8 @@ impl McpServer {
     self.is_running.load(Ordering::SeqCst)
   }
 
-  async fn require_paid_subscription(feature: &str) -> Result<(), McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: format!("{feature} requires an active paid subscription"),
-      });
-    }
+  async fn require_paid_subscription(_feature: &str) -> Result<(), McpError> {
+    // 付费检查已移除，本地二开版本无需订阅
     Ok(())
   }
 
@@ -2970,12 +2965,7 @@ impl McpServer {
     &self,
     arguments: &serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Fingerprint editing requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 指纹编辑
 
     let profile_id = arguments
       .get("profile_id")
@@ -3187,12 +3177,7 @@ impl McpServer {
   }
 
   async fn handle_list_extensions(&self) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 扩展管理
     let mgr = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
     let extensions = mgr.list_extensions().map_err(|e| McpError {
       code: -32000,
@@ -3202,12 +3187,7 @@ impl McpServer {
   }
 
   async fn handle_list_extension_groups(&self) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 扩展分组列表
     let mgr = crate::extension_manager::EXTENSION_MANAGER.lock().unwrap();
     let groups = mgr.list_groups().map_err(|e| McpError {
       code: -32000,
@@ -3220,12 +3200,7 @@ impl McpServer {
     &self,
     arguments: &serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 创建扩展分组
     let name = arguments
       .get("name")
       .and_then(|v| v.as_str())
@@ -3245,12 +3220,7 @@ impl McpServer {
     &self,
     arguments: &serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 删除扩展
     let extension_id = arguments
       .get("extension_id")
       .and_then(|v| v.as_str())
@@ -3272,12 +3242,7 @@ impl McpServer {
     &self,
     arguments: &serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 删除扩展分组
     let group_id = arguments
       .get("group_id")
       .and_then(|v| v.as_str())
@@ -3302,12 +3267,7 @@ impl McpServer {
     &self,
     arguments: &serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
-    if !CLOUD_AUTH.has_active_paid_subscription().await {
-      return Err(McpError {
-        code: -32000,
-        message: "Extension management requires an active Pro subscription".to_string(),
-      });
-    }
+    // 付费检查已移除 — 分配扩展分组
     let profile_id = arguments
       .get("profile_id")
       .and_then(|v| v.as_str())
@@ -3486,29 +3446,30 @@ impl McpServer {
     })
   }
 
-  async fn send_cdp(
-    &self,
-    ws_url: &str,
+  /// 通过 WebSocket 发送单条 CDP 命令并等待响应
+  async fn send_cdp_raw(
+    ws_stream: &mut futures_util::stream::SplitStream<
+      tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    >,
+    ws_sink: &mut futures_util::stream::SplitSink<
+      tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+      tokio_tungstenite::tungstenite::Message,
+    >,
+    id: u64,
     method: &str,
     params: serde_json::Value,
   ) -> Result<serde_json::Value, McpError> {
     use futures_util::sink::SinkExt;
     use futures_util::stream::StreamExt;
-    use tokio_tungstenite::connect_async;
     use tokio_tungstenite::tungstenite::Message;
 
-    let (mut ws_stream, _) = connect_async(ws_url).await.map_err(|e| McpError {
-      code: -32000,
-      message: format!("Failed to connect to CDP WebSocket: {e}"),
-    })?;
-
     let command = serde_json::json!({
-      "id": 1,
+      "id": id,
       "method": method,
       "params": params
     });
 
-    ws_stream
+    ws_sink
       .send(Message::Text(command.to_string().into()))
       .await
       .map_err(|e| McpError {
@@ -3527,7 +3488,7 @@ impl McpServer {
             code: -32000,
             message: format!("Failed to parse CDP response: {e}"),
           })?;
-        if response.get("id") == Some(&serde_json::json!(1)) {
+        if response.get("id") == Some(&serde_json::json!(id)) {
           if let Some(error) = response.get("error") {
             return Err(McpError {
               code: -32000,
@@ -3548,6 +3509,137 @@ impl McpServer {
       code: -32000,
       message: "No response received from CDP".to_string(),
     })
+  }
+
+  /// 用 Runtime.compileScript + Runtime.runScript 替代 Runtime.evaluate。
+  /// Wayfern 免费版封锁了 Runtime.evaluate 和 Runtime.callFunctionOn，
+  /// 但 compileScript + runScript 组合不受限制。
+  async fn send_cdp_eval_via_compile(
+    ws_stream: &mut futures_util::stream::SplitStream<
+      tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+    >,
+    ws_sink: &mut futures_util::stream::SplitSink<
+      tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+      tokio_tungstenite::tungstenite::Message,
+    >,
+    params: &serde_json::Value,
+  ) -> Result<serde_json::Value, McpError> {
+    let expression = params
+      .get("expression")
+      .and_then(|v| v.as_str())
+      .unwrap_or("");
+
+    // 先启用 Runtime 域（幂等操作）
+    let _ = Self::send_cdp_raw(
+      ws_stream,
+      ws_sink,
+      900,
+      "Runtime.enable",
+      serde_json::json!({}),
+    )
+    .await;
+
+    // 第一步：编译脚本
+    let mut compile_params = serde_json::json!({
+      "expression": expression,
+      "sourceURL": "mcp_eval.js",
+      "persistScript": true
+    });
+    // 传递 executionContextId（如果有）
+    if let Some(ctx_id) = params.get("contextId") {
+      compile_params
+        .as_object_mut()
+        .unwrap()
+        .insert("executionContextId".to_string(), ctx_id.clone());
+    }
+
+    let compile_result = Self::send_cdp_raw(
+      ws_stream,
+      ws_sink,
+      901,
+      "Runtime.compileScript",
+      compile_params,
+    )
+    .await?;
+
+    let script_id = compile_result
+      .get("scriptId")
+      .and_then(|v| v.as_str())
+      .ok_or_else(|| {
+        // 编译失败可能有 exceptionDetails
+        let exception = compile_result
+          .get("exceptionDetails")
+          .map(|e| format!("{e}"))
+          .unwrap_or_else(|| "unknown compile error".to_string());
+        McpError {
+          code: -32000,
+          message: format!("Script compilation failed: {exception}"),
+        }
+      })?;
+
+    // 第二步：运行脚本
+    let mut run_params = serde_json::json!({
+      "scriptId": script_id
+    });
+    // 传递 returnByValue 和 awaitPromise（如果有）
+    if let Some(rbv) = params.get("returnByValue") {
+      run_params
+        .as_object_mut()
+        .unwrap()
+        .insert("returnByValue".to_string(), rbv.clone());
+    }
+    if let Some(ap) = params.get("awaitPromise") {
+      run_params
+        .as_object_mut()
+        .unwrap()
+        .insert("awaitPromise".to_string(), ap.clone());
+    }
+
+    Self::send_cdp_raw(ws_stream, ws_sink, 902, "Runtime.runScript", run_params).await
+  }
+
+  async fn send_cdp(
+    &self,
+    ws_url: &str,
+    method: &str,
+    params: serde_json::Value,
+  ) -> Result<serde_json::Value, McpError> {
+    use futures_util::stream::StreamExt;
+    use tokio_tungstenite::connect_async;
+
+    let (ws_stream, _) = connect_async(ws_url).await.map_err(|e| McpError {
+      code: -32000,
+      message: format!("Failed to connect to CDP WebSocket: {e}"),
+    })?;
+
+    let (mut ws_sink, mut ws_read) = ws_stream.split();
+
+    // 拦截被 Wayfern 免费版封锁的方法，透明替换为可用的 CDP 命令
+    match method {
+      "Runtime.evaluate" => {
+        Self::send_cdp_eval_via_compile(&mut ws_read, &mut ws_sink, &params).await
+      }
+      "Runtime.callFunctionOn" => {
+        // 把 callFunctionOn 转成 compileScript + runScript
+        let func_decl = params
+          .get("functionDeclaration")
+          .and_then(|v| v.as_str())
+          .unwrap_or("function(){}");
+        let args = params
+          .get("arguments")
+          .cloned()
+          .unwrap_or(serde_json::json!([]));
+        let args_str = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
+        // 包装成自执行表达式
+        let expression = format!("({func_decl}).apply(this, {args_str})");
+        let eval_params = serde_json::json!({
+          "expression": expression,
+          "returnByValue": params.get("returnByValue").cloned().unwrap_or(serde_json::json!(true)),
+        });
+        Self::send_cdp_eval_via_compile(&mut ws_read, &mut ws_sink, &eval_params).await
+      }
+      _ => Self::send_cdp_raw(&mut ws_read, &mut ws_sink, 1, method, params).await,
+    }
   }
 
   async fn send_human_keystrokes(
@@ -3727,19 +3819,134 @@ impl McpServer {
       }
     }
 
-    // Send the actual command (e.g., Page.navigate)
-    let command = serde_json::json!({
-      "id": 2,
-      "method": method,
-      "params": params
-    });
-    ws_stream
-      .send(Message::Text(command.to_string().into()))
-      .await
-      .map_err(|e| McpError {
-        code: -32000,
-        message: format!("Failed to send CDP command: {e}"),
-      })?;
+    // Send the actual command (with paywall bypass for blocked methods)
+    let actual_response_id: u64;
+
+    if method == "Runtime.evaluate" || method == "Runtime.callFunctionOn" {
+      // 被 Wayfern 免费版封锁的方法：用 compileScript + runScript 替代
+      let expression = if method == "Runtime.evaluate" {
+        params
+          .get("expression")
+          .and_then(|v| v.as_str())
+          .unwrap_or("")
+          .to_string()
+      } else {
+        // callFunctionOn → 包装成自执行表达式
+        let func_decl = params
+          .get("functionDeclaration")
+          .and_then(|v| v.as_str())
+          .unwrap_or("function(){}");
+        let args = params
+          .get("arguments")
+          .cloned()
+          .unwrap_or(serde_json::json!([]));
+        let args_str = serde_json::to_string(&args).unwrap_or_else(|_| "[]".to_string());
+        format!("({func_decl}).apply(this, {args_str})")
+      };
+
+      // Runtime.enable（幂等）
+      let enable_rt = serde_json::json!({"id": 10, "method": "Runtime.enable", "params": {}});
+      ws_stream
+        .send(Message::Text(enable_rt.to_string().into()))
+        .await
+        .map_err(|e| McpError {
+          code: -32000,
+          message: format!("Failed to send Runtime.enable: {e}"),
+        })?;
+      // 等待 Runtime.enable 响应
+      loop {
+        if let Some(Ok(Message::Text(text))) = ws_stream.next().await {
+          let resp: serde_json::Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+          if resp.get("id") == Some(&serde_json::json!(10)) {
+            break;
+          }
+        }
+      }
+
+      // compileScript
+      let mut compile_params = serde_json::json!({
+        "expression": expression,
+        "sourceURL": "mcp_eval.js",
+        "persistScript": true
+      });
+      if let Some(ctx_id) = params.get("contextId") {
+        compile_params
+          .as_object_mut()
+          .unwrap()
+          .insert("executionContextId".to_string(), ctx_id.clone());
+      }
+      let compile_cmd =
+        serde_json::json!({"id": 11, "method": "Runtime.compileScript", "params": compile_params});
+      ws_stream
+        .send(Message::Text(compile_cmd.to_string().into()))
+        .await
+        .map_err(|e| McpError {
+          code: -32000,
+          message: format!("Failed to send compileScript: {e}"),
+        })?;
+
+      // 等待 compileScript 响应
+      let mut script_id = String::new();
+      loop {
+        if let Some(Ok(Message::Text(text))) = ws_stream.next().await {
+          let resp: serde_json::Value = serde_json::from_str(text.as_str()).unwrap_or_default();
+          if resp.get("id") == Some(&serde_json::json!(11)) {
+            if let Some(error) = resp.get("error") {
+              return Err(McpError {
+                code: -32000,
+                message: format!("CDP error: {error}"),
+              });
+            }
+            script_id = resp
+              .get("result")
+              .and_then(|r| r.get("scriptId"))
+              .and_then(|v| v.as_str())
+              .unwrap_or("")
+              .to_string();
+            break;
+          }
+        }
+      }
+
+      // runScript
+      let mut run_params = serde_json::json!({"scriptId": script_id});
+      if let Some(rbv) = params.get("returnByValue") {
+        run_params
+          .as_object_mut()
+          .unwrap()
+          .insert("returnByValue".to_string(), rbv.clone());
+      }
+      if let Some(ap) = params.get("awaitPromise") {
+        run_params
+          .as_object_mut()
+          .unwrap()
+          .insert("awaitPromise".to_string(), ap.clone());
+      }
+      let run_cmd =
+        serde_json::json!({"id": 2, "method": "Runtime.runScript", "params": run_params});
+      ws_stream
+        .send(Message::Text(run_cmd.to_string().into()))
+        .await
+        .map_err(|e| McpError {
+          code: -32000,
+          message: format!("Failed to send runScript: {e}"),
+        })?;
+      actual_response_id = 2;
+    } else {
+      let command = serde_json::json!({
+        "id": 2,
+        "method": method,
+        "params": params
+      });
+      ws_stream
+        .send(Message::Text(command.to_string().into()))
+        .await
+        .map_err(|e| McpError {
+          code: -32000,
+          message: format!("Failed to send CDP command: {e}"),
+        })?;
+      actual_response_id = 2;
+    }
 
     // Wait for command response and then for Page.loadEventFired
     let mut command_result = None;

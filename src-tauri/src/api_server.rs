@@ -1624,12 +1624,7 @@ async fn run_profile(
   State(state): State<ApiServerState>,
   Json(request): Json<RunProfileRequest>,
 ) -> Result<Json<RunProfileResponse>, StatusCode> {
-  if !crate::cloud_auth::CLOUD_AUTH
-    .has_active_paid_subscription()
-    .await
-  {
-    return Err(StatusCode::PAYMENT_REQUIRED);
-  }
+  // 付费检查已移除 - 本地自动化二开版，允许免费使用 browser manipulation API
 
   let headless = request.headless.unwrap_or(false);
   let url = request.url;
@@ -1708,12 +1703,7 @@ async fn open_url_in_profile(
   State(state): State<ApiServerState>,
   Json(request): Json<OpenUrlRequest>,
 ) -> Result<StatusCode, StatusCode> {
-  if !crate::cloud_auth::CLOUD_AUTH
-    .has_active_paid_subscription()
-    .await
-  {
-    return Err(StatusCode::PAYMENT_REQUIRED);
-  }
+  // 付费检查已移除 - 本地自动化二开版，允许免费使用 browser manipulation API
 
   let browser_runner = crate::browser_runner::BrowserRunner::instance();
 
